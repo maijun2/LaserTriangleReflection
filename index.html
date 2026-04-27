@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laser Triangle Reflection</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #0a0a12;
+    color: #ccc;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+  }
+
+  h1 {
+    font-size: 18px;
+    font-weight: 500;
+    color: #e0e0f0;
+    letter-spacing: 0.08em;
+    margin-bottom: 16px;
+    opacity: 0.8;
+  }
+
+  canvas {
+    display: block;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 10px;
+    background: #0d0d1a;
+    max-width: 100%;
+  }
+
+  .controls {
+    width: 100%;
+    max-width: 680px;
+    margin-top: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .ctrl-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ctrl-row label {
+    font-size: 13px;
+    color: #8888aa;
+    min-width: 90px;
+  }
+
+  .ctrl-row input[type=range] {
+    flex: 1;
+    appearance: none;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255,255,255,0.12);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .ctrl-row input[type=range]::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #7b8fff;
+    cursor: pointer;
+    border: 2px solid #1a1a2e;
+  }
+
+  .ctrl-row span {
+    font-size: 13px;
+    font-weight: 500;
+    min-width: 42px;
+    color: #b0b0d0;
+    text-align: right;
+  }
+
+  .stat-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 6px;
+    font-size: 12px;
+    color: #666688;
+    flex-wrap: wrap;
+  }
+
+  .stat-bar b { color: #9090cc; font-weight: 500; }
+
+  .btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #aaaacc;
+    font-size: 12px;
+    padding: 3px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+
+  .btn:hover { background: rgba(255,255,255,0.12); }
+
+  footer {
+    margin-top: 20px;
+    font-size: 11px;
+    color: #444460;
+  }
+</style>
+</head>
+<body>
+
+<h1>⬡ Laser Triangle Reflection</h1>
+
+<canvas id="c"></canvas>
+
+<div class="controls">
+  <div class="ctrl-row">
+    <label>発射角度</label>
+    <input type="range" id="angle" min="0" max="359" value="37" step="1">
+    <span id="angle-out">37°</span>
+  </div>
+  <div class="ctrl-row">
+    <label>反射回数上限</label>
+    <input type="range" id="maxref" min="5" max="300" value="80" step="1">
+    <span id="maxref-out">80</span>
+  </div>
+  <div class="ctrl-row">
+    <label>レーザー速度</label>
+    <input type="range" id="speed" min="1" max="20" value="6" step="1">
+    <span id="speed-out">6</span>
+  </div>
+  <div class="stat-bar">
+    反射回数: <b id="stat-ref">0</b>
+    &nbsp;|&nbsp;
+    総距離: <b id="stat-dist">0</b> px
+    &nbsp;
+    <button class="btn" id="btn-reset">リセット</button>
+    <button class="btn" id="btn-pause">一時停止</button>
+  </div>
+</div>
+
+<footer>角度を変えると異なる反射パターンが現れます</footer>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  const w = Math.min(680, window.innerWidth - 40);
+  const h = Math.round(w * 420 / 680);
+  canvas.width = w;
+  canvas.height = h;
+}
+resize();
+window.addEventListener('resize', () => { resize(); restart(); });
+
+function getTriangle() {
+  const W = canvas.width, H = canvas.height;
+  const cx = W / 2, cy = H / 2 - 10;
+  const R = Math.min(W, H) * 0.38;
+  return [
+    { x: cx + R * Math.cos(-Math.PI / 2),                   y: cy + R * Math.sin(-Math.PI / 2) },
+    { x: cx + R * Math.cos(-Math.PI / 2 + 2 * Math.PI / 3), y: cy + R * Math.sin(-Math.PI / 2 + 2 * Math.PI / 3) },
+    { x: cx + R * Math.cos(-Math.PI / 2 + 4 * Math.PI / 3), y: cy + R * Math.sin(-Math.PI / 2 + 4 * Math.PI / 3) }
+  ];
+}
+
+function segIntersect(p, d, a, b) {
+  const abx = b.x - a.x, aby = b.y - a.y;
+  const denom = d.x * aby - d.y * abx;
+  if (Math.abs(denom) < 1e-10) return null;
+  const t = ((a.x - p.x) * aby - (a.y - p.y) * abx) / denom;
+  const u = ((a.x - p.x) * d.y  - (a.y - p.y) * d.x)  / denom;
+  // t > 0.01 で直前の反射点への逆戻りを確実に除外
+  if (t > 0.01 && u > 1e-9 && u < 1 - 1e-9) return { t, pt: { x: p.x + d.x * t, y: p.y + d.y * t } };
+  return null;
+}
+
+function reflect(dir, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  const nx = -dy / len, ny = dx / len;
+  const dot = dir.x * nx + dir.y * ny;
+  return { x: dir.x - 2 * dot * nx, y: dir.y - 2 * dot * ny };
+}
+
+function computeSegments(angleDeg, maxRef) {
+  const tri = getTriangle();
+  const sides = [[0,1],[1,2],[2,0]].map(([i,j]) => [tri[i], tri[j]]);
+  const cx = (tri[0].x + tri[1].x + tri[2].x) / 3;
+  const cy = (tri[0].y + tri[1].y + tri[2].y) / 3;
+  const rad = angleDeg * Math.PI / 180;
+  let pos = { x: cx, y: cy };
+  let dir = { x: Math.cos(rad), y: Math.sin(rad) };
+  const pts = [{ ...pos }];
+
+  for (let i = 0; i < maxRef; i++) {
+    let best = null, bestIdx = -1;
+    for (let si = 0; si < 3; si++) {
+      const hit = segIntersect(pos, dir, sides[si][0], sides[si][1]);
+      if (hit && (!best || hit.t < best.t)) { best = hit; bestIdx = si; }
+    }
+    if (!best) break;
+    pos = best.pt;
+    pts.push({ ...pos });
+    dir = reflect(dir, sides[bestIdx][0], sides[bestIdx][1]);
+  }
+  return pts;
+}
+
+// Canvas clip を三角形内に制限するヘルパー
+function clipToTriangle() {
+  const tri = getTriangle();
+  ctx.beginPath();
+  ctx.moveTo(tri[0].x, tri[0].y);
+  ctx.lineTo(tri[1].x, tri[1].y);
+  ctx.lineTo(tri[2].x, tri[2].y);
+  ctx.closePath();
+  ctx.clip();
+}
+
+let pts = [], animIdx = 0, animProg = 0, paused = false, rafId = null;
+
+function drawStatic() {
+  const W = canvas.width, H = canvas.height;
+  const tri = getTriangle();
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.beginPath();
+  ctx.moveTo(tri[0].x, tri[0].y);
+  ctx.lineTo(tri[1].x, tri[1].y);
+  ctx.lineTo(tri[2].x, tri[2].y);
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(180,180,220,0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(100,100,200,0.04)';
+  ctx.fill();
+
+  const cx = (tri[0].x + tri[1].x + tri[2].x) / 3;
+  const cy = (tri[0].y + tri[1].y + tri[2].y) / 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5, 0, 2 * Math.PI);
+  ctx.fillStyle = '#5577ff';
+  ctx.fill();
+}
+
+function drawLaser() {
+  if (pts.length < 2) return;
+  const total = pts.length - 1;
+
+  ctx.save();
+  clipToTriangle();
+
+  for (let i = 0; i < animIdx && i < total; i++) {
+    const t = i / total;
+    const h = 200 + t * 100;
+    ctx.beginPath();
+    ctx.moveTo(pts[i].x, pts[i].y);
+    ctx.lineTo(pts[i+1].x, pts[i+1].y);
+    ctx.strokeStyle = `hsla(${h}, 100%, 62%, ${0.55 + 0.35 * (1 - t * 0.5)})`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  if (animIdx < total) {
+    const from = pts[animIdx], to = pts[animIdx + 1];
+    const mx = from.x + (to.x - from.x) * animProg;
+    const my = from.y + (to.y - from.y) * animProg;
+    const h = 200 + (animIdx / total) * 100;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(mx, my);
+    ctx.strokeStyle = `hsla(${h}, 100%, 70%, 0.95)`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(mx, my, 3, 0, 2 * Math.PI);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  document.getElementById('stat-ref').textContent = Math.min(animIdx, total);
+  const seg = pts.slice(0, animIdx + 2);
+  let d = 0;
+  for (let i = 0; i < seg.length - 1; i++) d += Math.hypot(seg[i+1].x - seg[i].x, seg[i+1].y - seg[i].y);
+  document.getElementById('stat-dist').textContent = Math.round(d);
+}
+
+function getSpeed() { return parseInt(document.getElementById('speed').value) / 5; }
+
+function animate() {
+  if (!paused) {
+    animProg += getSpeed();
+    if (animProg >= 1) {
+      animProg -= 1;
+      animIdx++;
+      if (animIdx >= pts.length - 1) { animIdx = pts.length - 2; animProg = 1; }
+    }
+    drawStatic();
+    drawLaser();
+  }
+  rafId = requestAnimationFrame(animate);
+}
+
+function restart() {
+  if (rafId) cancelAnimationFrame(rafId);
+  const angleDeg = parseInt(document.getElementById('angle').value);
+  const maxRef   = parseInt(document.getElementById('maxref').value);
+  pts = computeSegments(angleDeg, maxRef);
+  animIdx = 0; animProg = 0;
+  drawStatic();
+  rafId = requestAnimationFrame(animate);
+}
+
+document.getElementById('angle').addEventListener('input', function() {
+  document.getElementById('angle-out').textContent = this.value + '°';
+  restart();
+});
+document.getElementById('maxref').addEventListener('input', function() {
+  document.getElementById('maxref-out').textContent = this.value;
+  restart();
+});
+document.getElementById('speed').addEventListener('input', function() {
+  document.getElementById('speed-out').textContent = this.value;
+});
+document.getElementById('btn-reset').addEventListener('click', restart);
+document.getElementById('btn-pause').addEventListener('click', function() {
+  paused = !paused;
+  this.textContent = paused ? '再開' : '一時停止';
+});
+
+restart();
+</script>
+</body>
+</html>
